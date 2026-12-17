@@ -1,7 +1,7 @@
 //! Multi-list newsletter service for Jacob Stephens' blogs (Rust/Axum).
 //!
 //! One service backs several blogs via a `list` key (default "stephens", also
-//! "personal" and "wire" for Wire Report updates). Subscribers and sends are scoped per list; confirm/unsubscribe
+//! "personal", "wire" and "games" for game announcements). Subscribers and sends are scoped per list; confirm/unsubscribe
 //! links and all sends go through newsletter.stephens.page.
 //!
 //! Public: GET / (subscribe page), POST /subscribe, GET /confirm, GET|POST /unsubscribe, GET /health.
@@ -64,6 +64,7 @@ pub fn valid_list(list: &str) -> &'static str {
     match list {
         "personal" => "personal",
         "wire" => "wire",
+        "games" => "games",
         _ => "stephens",
     }
 }
@@ -82,6 +83,19 @@ pub fn list_cfg(list: &str) -> ListCfg {
             home_url: "https://stephens.page/blog/",
             home_label: "Back to the blog",
             confirmed_blurb: BLOG_CONFIRMED,
+        },
+        "games" => ListCfg {
+            key: "games",
+            display: "Jacob Stephens’ Game Catalog",
+            from_email: "jacob@stephens.page",
+            from_name: "Jacob Stephens",
+            blog_dir: "/var/www/games.stephens.page",
+            blog_url: "https://games.stephens.page",
+            what: "announcements about new games and major updates",
+            subscribed_at: "games.stephens.page",
+            home_url: "https://games.stephens.page/",
+            home_label: "Back to the games",
+            confirmed_blurb: "<p>Thanks for confirming. I’ll email you when I release a new game or make a major update to an existing one.</p><p>You can unsubscribe from any announcement.</p>",
         },
         "wire" => ListCfg {
             key: "wire",
@@ -224,7 +238,7 @@ struct ListQuery {
 
 async fn index(State(state): State<AppState>, Query(q): Query<ListQuery>) -> Html<String> {
     let lc = list_cfg(&q.list);
-    Html(mail::subscribe_page(&state.cfg.turnstile_sitekey, lc.key, lc.display))
+    Html(mail::subscribe_page(&state.cfg.turnstile_sitekey, &lc))
 }
 
 #[derive(Deserialize)]
@@ -237,6 +251,15 @@ struct SubscribeForm {
     turnstile: String,
     #[serde(default)]
     list: String,
+}
+
+const GAMES_SIGNUP_REPLY: &str = "If you’re already subscribed, you’re all set. Otherwise, check your inbox to confirm.";
+
+// Bind the catalog form to its list, even if the submitted list field is absent.
+// A service without this route cannot accidentally put a player on the blog list.
+async fn subscribe_games(state: State<AppState>, headers: HeaderMap, Form(mut form): Form<SubscribeForm>) -> Response {
+    form.list = "games".into();
+    subscribe(state, headers, Form(form)).await
 }
 
 async fn subscribe(State(state): State<AppState>, headers: HeaderMap, Form(form): Form<SubscribeForm>) -> Response {
@@ -271,6 +294,9 @@ async fn subscribe(State(state): State<AppState>, headers: HeaderMap, Form(form)
         let conn = state.db.lock().unwrap();
         match db::find_by_email(&conn, &email, list) {
             Ok(Some((_, status))) if status == "confirmed" => {
+                if list == "games" {
+                    return jok(GAMES_SIGNUP_REPLY);
+                }
                 return jok("You're already subscribed - thanks for reading.");
             }
             Ok(Some((id, _))) => {
@@ -300,6 +326,9 @@ async fn subscribe(State(state): State<AppState>, headers: HeaderMap, Form(form)
         tracing::error!("confirm send failed: {e}");
         return jerr(StatusCode::BAD_GATEWAY, "We could not send the confirmation email. Please try again later.");
     }
+    if list == "games" {
+        return jok(GAMES_SIGNUP_REPLY);
+    }
     jok("Almost there - check your email and click the confirmation link.")
 }
 
@@ -323,6 +352,8 @@ async fn confirm(State(state): State<AppState>, Query(q): Query<TokenQuery>) -> 
     match res {
         Ok(true) => Html(mail::landing_page("Subscription confirmed", "You're subscribed",
             lc.confirmed_blurb, &lc)).into_response(),
+        Ok(false) if lc.key == "games" => Html(mail::landing_page("Confirmation expired", "This link has expired",
+            "<p>To join the Games list, subscribe again from the catalog.</p>", &lc)).into_response(),
         Ok(false) => Html(mail::landing_page("Already confirmed", "You're all set",
             "<p>This link has already been used. If you've confirmed once, you're subscribed - nothing more to do.</p>", &lc)).into_response(),
         Err(e) => {
@@ -347,6 +378,8 @@ async fn unsubscribe_get(State(state): State<AppState>, Query(q): Query<TokenQue
     match outcome {
         Ok(db::UnsubOutcome::NotFound) => Html(mail::landing_page("Not found", "We couldn't find that subscription",
             "<p>This link doesn't match anyone on the list. You may already be removed.</p>", &lc)).into_response(),
+        Ok(_) if lc.key == "games" => Html(mail::landing_page("Unsubscribed", "You’ve left the Games list",
+            "<p>You won’t get any more game announcements. Your other subscriptions haven’t changed.</p>", &lc)).into_response(),
         Ok(_) => Html(mail::landing_page("Unsubscribed", "You've been unsubscribed",
             "<p>You won't receive any more newsletter emails. Sorry to see you go - you're welcome back anytime.</p>", &lc)).into_response(),
         Err(e) => {
@@ -675,6 +708,7 @@ async fn main() -> anyhow::Result<()> {
             "https://jacobstephens.net".parse::<HeaderValue>().unwrap(),
             "https://blog.stephens.page".parse::<HeaderValue>().unwrap(),
             "https://wire.stephens.page".parse::<HeaderValue>().unwrap(),
+            "https://games.stephens.page".parse::<HeaderValue>().unwrap(),
         ])
         .allow_methods([Method::GET, Method::POST]);
 
@@ -682,6 +716,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/", get(index))
         .route("/health", get(|| async { "ok" }))
         .route("/subscribe", post(subscribe))
+        .route("/games/subscribe", post(subscribe_games))
         .route("/confirm", get(confirm))
         .route("/unsubscribe", get(unsubscribe_get).post(unsubscribe_post))
         .route("/admin/subscribers", get(admin_data))
@@ -702,4 +737,48 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!("newsletter service listening on {addr}");
     axum::serve(listener, app).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn game_subscription_and_confirmation_are_for_the_catalog() {
+        let games = list_cfg("games");
+        assert_eq!(games.key, "games");
+        let page = mail::subscribe_page("public-test-key", &games);
+        assert!(page.contains(r#"name="list" value="games""#));
+        assert!(page.contains("major update"));
+        assert!(page.contains("https://games.stephens.page/"));
+        assert!(!page.contains("new posts"));
+        let (html, text) = mail::confirm_email("https://example.com/confirm", games.display, games.what);
+        for body in [html, text] {
+            assert!(body.contains("new games and major updates"));
+        }
+        assert_eq!(list_cfg("").key, "stephens");
+        assert!(mail::subscribe_page("key", &list_cfg("")).contains("Get new posts by email"));
+        assert_eq!(list_cfg("wire").key, "wire");
+    }
+
+    #[test]
+    fn opting_in_and_out_only_affects_the_selected_list() -> anyhow::Result<()> {
+        let conn = db::open(":memory:")?;
+        let email = "player@example.invalid";
+        db::add_confirmed(&conn, email, "blog-out", 1, "stephens")?;
+        db::insert_pending(&conn, email, "in", "out", 2, "local", "games")?;
+        assert!(db::confirmed_recipients(&conn, "games")?.is_empty());
+        assert_eq!(db::list_for_confirm_token(&conn, "in")?.as_deref(), Some("games"));
+        assert!(db::confirm(&conn, "in", 3)?);
+        assert!(!db::confirm(&conn, "in", 4)?);
+        assert_eq!(db::confirmed_recipients(&conn, "games")?.len(), 1);
+        db::unsubscribe_by_token(&conn, "out", 5)?;
+        assert!(db::confirmed_recipients(&conn, "games")?.is_empty());
+        assert_eq!(db::confirmed_recipients(&conn, "stephens")?.len(), 1);
+        let (id, _) = db::find_by_email(&conn, "PLAYER@example.invalid", "games")?.unwrap();
+        db::set_pending(&conn, id, "again", "local")?;
+        db::unsubscribe_by_token(&conn, "out", 6)?;
+        assert!(!db::confirm(&conn, "again", 7)?);
+        Ok(())
+    }
 }

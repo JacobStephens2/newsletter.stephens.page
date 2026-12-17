@@ -15,6 +15,12 @@ API drives the manager page in the private dashboard.
 Being a single owner of the SQLite database is deliberate - it avoids the cross-process / WAL
 sharing problems the earlier PHP prototype had.
 
+## Game announcements
+
+The catalog uses `POST /games/subscribe` with the usual email, honeypot and Turnstile fields. This route always selects the `games` list. The [hosted signup](https://newsletter.stephens.page/?list=games) is available separately. Confirmation and unsubscribe links return players to games.stephens.page.
+
+The owner chooses when to announce a release in the [Games composer](https://dashboard.stephens.page/newsletter/compose?list=games). This list uses custom sends only. The catalog deploy and the blog post sender never trigger a game announcement.
+
 ## Endpoints
 
 Public (behind Apache at `newsletter.stephens.page`):

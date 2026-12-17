@@ -41,6 +41,10 @@ fn slug_from_href(href: &str) -> Option<String> {
 }
 
 fn published_slugs(lc: &ListCfg) -> Vec<String> {
+    // Games sends use the composer. Publishing a build never announces it.
+    if lc.key == "games" {
+        return Vec::new();
+    }
     let index_file = format!("{}/index.html", lc.blog_dir);
     let html = match std::fs::read_to_string(index_file) {
         Ok(html) => html,
