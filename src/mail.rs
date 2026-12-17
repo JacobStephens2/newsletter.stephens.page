@@ -152,11 +152,20 @@ pub fn wrap_custom(body_html: &str, unsub_url: &str, subscribed_at: &str) -> (St
 ///
 /// Built by placeholder substitution rather than `format!` because the page carries
 /// enough inline CSS and JS that doubling every brace hurts more than it helps.
-pub fn subscribe_page(sitekey: &str, list: &str, display: &str) -> String {
+pub fn subscribe_page(sitekey: &str, lc: &crate::ListCfg) -> String {
+    let (heading, lead) = if lc.key == "games" {
+        ("Game updates by email", "I’ll email you when I release a new game or make a major update to an existing one.")
+    } else {
+        ("Get new posts by email", "Occasional writeups, sent when I publish. No spam, unsubscribe anytime.")
+    };
     SUBSCRIBE_PAGE
         .replace("__SITEKEY__", &esc(sitekey))
-        .replace("__LIST__", &esc(list))
-        .replace("__DISPLAY__", &esc(display))
+        .replace("__LIST__", &esc(lc.key))
+        .replace("__DISPLAY__", &esc(lc.display))
+        .replace("__HEADING__", heading)
+        .replace("__LEAD__", lead)
+        .replace("__HOME_URL__", &esc(lc.home_url))
+        .replace("__HOME_LABEL__", &esc(lc.home_label))
 }
 
 const SUBSCRIBE_PAGE: &str = r##"<!DOCTYPE html>
@@ -166,8 +175,8 @@ const SUBSCRIBE_PAGE: &str = r##"<!DOCTYPE html>
 <link rel="icon" type="image/png" href="https://stephens.page/bee-favicon.png">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="theme-color" content="#9b4d24">
-<title>Subscribe | Jacob Stephens' blog</title>
-<meta name="description" content="Subscribe to get new posts from Jacob Stephens' blog by email.">
+<title>Subscribe | __DISPLAY__</title>
+<meta name="description" content="__LEAD__">
 <link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:wght@600;700&family=Source+Sans+3:ital,wght@0,400;0,600;0,700;1,400&display=swap" rel="stylesheet">
 <style>
 /* Light is the base palette; system dark applies unless the visitor pinned light. */
@@ -304,8 +313,8 @@ html.theme-ready,html.theme-ready body{transition:background-color .18s ease,col
 </button>
 <div class="card">
   <div class="eyebrow">__DISPLAY__</div>
-  <h1>Get new posts by email</h1>
-  <p class="lead">Occasional writeups, sent when I publish. No spam, unsubscribe anytime.</p>
+  <h1>__HEADING__</h1>
+  <p class="lead">__LEAD__</p>
   <form id="f" novalidate>
     <div class="row">
       <input type="email" name="email" id="email" placeholder="you@example.com" autocomplete="email" required aria-label="Email address">
@@ -317,7 +326,7 @@ html.theme-ready,html.theme-ready body{transition:background-color .18s ease,col
     <p class="status" id="status" role="status" aria-live="polite"></p>
     <p class="fine">You'll get a confirmation email to opt in, and every email has a one-click unsubscribe.</p>
   </form>
-  <p class="foot"><a href="https://stephens.page/blog/">&larr; Read the blog</a></p>
+  <p class="foot"><a href="__HOME_URL__">&larr; __HOME_LABEL__</a></p>
 </div>
 </body>
 </html>"##;

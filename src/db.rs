@@ -157,7 +157,7 @@ pub fn list_for_unsubscribe_token(conn: &Connection, token: &str) -> rusqlite::R
 
 pub fn confirm(conn: &Connection, token: &str, now: i64) -> rusqlite::Result<bool> {
     let n = conn.execute(
-        "UPDATE subscribers SET status='confirmed', confirmed_at=?1, confirm_token=NULL WHERE confirm_token=?2",
+        "UPDATE subscribers SET status='confirmed', confirmed_at=?1, confirm_token=NULL WHERE confirm_token=?2 AND status='pending'",
         rusqlite::params![now, token],
     )?;
     Ok(n > 0)
